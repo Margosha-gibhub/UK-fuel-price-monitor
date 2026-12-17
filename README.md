@@ -2,6 +2,8 @@
 
 **Business Programming group project, Option C: Automated Market Price Comparison.**
 
+**Live dashboard: https://oleksainsights.github.io/UK-fuel-price-monitor/**
+
 ## In one minute: what is this?
 
 Imagine a fuel company manager who wants to know, every morning, what competitors charge for petrol across the UK. Checking 30 petrol stations by hand would take hours. This project does that job automatically.
