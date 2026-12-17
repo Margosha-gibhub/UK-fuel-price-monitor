@@ -11,6 +11,8 @@
     config/brand_types.csv      (which brand is an oil major, supermarket, ...)
   and calculates all numbers and charts in the browser. So it is always up to date.
 -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
@@ -39,6 +41,8 @@
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 18px; }
   .tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; }
   .tile { padding: 14px 16px; }
+  .key { font-size: 12.5px; color: var(--text-primary); margin: -4px 0 8px; display: flex; align-items: center; gap: 8px; }
+  .key .dash { width: 22px; border-top: 2px dashed var(--text-primary); }
   .tile .label { color: var(--text-secondary); font-size: 12.5px; }
   .tile .value { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
   .tile .detail { color: var(--text-secondary); font-size: 12.5px; }
@@ -54,6 +58,16 @@
   .scroll { overflow-x: auto; }
   #status { padding: 40px 0; color: var(--text-secondary); }
   a { color: var(--series-1); }
+  .mapgrid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px; margin-bottom: 16px; }
+  #map { height: 560px; border-radius: 8px; background: var(--surface-0); }
+  .tablebox { max-height: 640px; overflow-y: auto; }
+  .tablebox thead th { position: sticky; top: 0; background: var(--surface-1); }
+  .legends { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; font-size: 12px; }
+  .lg-title { color: var(--text-secondary); margin-bottom: 4px; }
+  .ramp { height: 10px; border-radius: 3px; }
+  .lg-ends { display: flex; justify-content: space-between; color: var(--text-primary); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .leaflet-container { font: 13px/1.4 system-ui, sans-serif; }
+  @media (max-width: 900px) { .mapgrid { grid-template-columns: 1fr; } }
   @media (max-width: 520px) { .grid2 { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -70,32 +84,46 @@
     <div class="grid2">
       <div class="card">
         <h2>Average price by UK nation</h2>
-        <p class="note">Latest run, pence per litre (axis starts near the lowest price, not at 0, to make differences visible)</p>
+        <p class="note period">…</p>
+        <div class="key"><span class="dash"></span><span class="ukavg">UK average</span></div>
         <div class="chart"><canvas id="cNation"></canvas></div>
       </div>
       <div class="card">
         <h2>Average price by brand type</h2>
-        <p class="note">Latest run, pence per litre (axis starts near the lowest price, not at 0, to make differences visible)</p>
+        <p class="note period">…</p>
+        <div class="key"><span class="dash"></span><span class="ukavg">UK average</span></div>
         <div class="chart"><canvas id="cType"></canvas></div>
       </div>
     </div>
 
     <div class="card" style="margin-bottom:16px">
       <h2>Average price by brand</h2>
-      <p class="note">Latest run, pence per litre, cheapest first (axis does not start at 0). Bars show the average; hover for min, max and number of stations.</p>
+      <p class="note period">…</p>
+      <div class="key"><span class="dash"></span><span class="ukavg">UK average</span></div>
       <div class="chart tall"><canvas id="cBrand"></canvas></div>
     </div>
 
     <div class="card" style="margin-bottom:16px">
       <h2>Prices over time</h2>
-      <p class="note">Average price per collection run, by nation (every 3 hours)</p>
+      <p class="note" id="trendNote">…</p>
       <div class="chart"><canvas id="cTrend"></canvas></div>
     </div>
 
-    <div class="card" style="margin-bottom:16px">
-      <h2>All 30 stations, latest prices</h2>
-      <p class="note">Click a column heading to sort</p>
-      <div class="scroll"><table id="tbl"></table></div>
+    <div class="mapgrid">
+      <div class="card">
+        <h2>Prices by geography</h2>
+        <p class="note" id="mapNote">…</p>
+        <div id="map"></div>
+        <div class="legends">
+          <div><div class="lg-title">Nation average (shading)</div><div class="ramp" id="rampN"></div><div class="lg-ends" id="endsN"></div></div>
+          <div><div class="lg-title">Station average (dots)</div><div class="ramp" id="rampS"></div><div class="lg-ends" id="endsS"></div></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>All 30 stations, latest prices</h2>
+        <p class="note" id="tableNote">…</p>
+        <div class="scroll tablebox"><table id="tbl"></table></div>
+      </div>
     </div>
 
     <p class="note">Source: petrolprices.co.uk (prices reported by stations to the UK Government Fuel Finder service). Collected automatically every 3 hours by GitHub Actions.
@@ -113,7 +141,13 @@ const TANK = 50;
 
 const css = n => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(n).trim();
 const avg = a => a.reduce((s, x) => s + x, 0) / a.length;
-const p1 = x => x.toFixed(1) + "p";
+const gbp = x => "£" + x.toFixed(3);                       // price per litre in pounds, e.g. £1.449
+// collection times are stored in UTC; show them in UK time
+const toDate = s => new Date(String(s).replace(" UTC", "Z").replace(" ", "T"));
+const ukTime = s => toDate(s).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric",
+  month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const ukShort = s => toDate(s).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric",
+  month: "short", hour: "2-digit", minute: "2-digit" });
 
 function load(url) {
   return new Promise((resolve, reject) =>
@@ -124,7 +158,8 @@ function load(url) {
 function stats(rows) {
   const p = rows.map(r => r.price);
   const min = Math.min(...p), max = Math.max(...p);
-  return { n: p.length, min, max, avg: avg(p), spread: max - min, save: (max - min) * TANK / 100 };
+  return { n: p.length, stations: new Set(rows.map(r => r.station_no)).size,
+           min, max, avg: avg(p), spread: max - min, save: (max - min) * TANK };
 }
 
 function groupBy(rows, key) {
@@ -132,6 +167,25 @@ function groupBy(rows, key) {
   rows.forEach(r => { if (!m.has(r[key])) m.set(r[key], []); m.get(r[key]).push(r); });
   return [...m.entries()].map(([k, v]) => ({ key: k, ...stats(v) })).sort((a, b) => a.avg - b.avg);
 }
+
+// draws a dashed "UK average" reference line across a bar chart
+const avgLinePlugin = {
+  id: "avgLine",
+  afterDatasetsDraw(chart, _args, o) {
+    if (o.value == null) return;
+    const { ctx, chartArea: a } = chart;
+    const horizontal = chart.options.indexAxis === "y";
+    const scale = horizontal ? chart.scales.x : chart.scales.y;
+    const px = scale.getPixelForValue(o.value);
+    ctx.save();
+    ctx.strokeStyle = o.color; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    if (horizontal) { ctx.moveTo(px, a.top); ctx.lineTo(px, a.bottom); }
+    else { ctx.moveTo(a.left, px); ctx.lineTo(a.right, px); }
+    ctx.stroke();
+    ctx.restore();
+  }
+};
 
 function baseOptions(extra = {}) {
   const tc = css("--text-secondary"), gc = css("--grid");
@@ -145,65 +199,119 @@ function baseOptions(extra = {}) {
   }, extra);
 }
 
-function barChart(id, groups, horizontal) {
-  const lo = Math.floor(Math.min(...groups.map(g => g.avg)) - 5);
+function barChart(id, groups, horizontal, ukAvg) {
+  const lo = Math.floor((Math.min(...groups.map(g => g.avg)) - 0.03) * 50) / 50;   // round down to 2p
+  const hi = Math.ceil((Math.max(...groups.map(g => g.avg), ukAvg) + 0.005) * 50) / 50; // round up to 2p
   const opts = baseOptions({ indexAxis: horizontal ? "y" : "x" });
-  const valueAxis = horizontal ? "x" : "y";
-  opts.scales[valueAxis].min = lo;
-  opts.scales[valueAxis].title = { display: true, text: "pence per litre", color: css("--text-secondary") };
+  const v = horizontal ? "x" : "y";
+  Object.assign(opts.scales[v], { min: lo, max: hi,
+    title: { display: true, text: "£ per litre", color: css("--text-secondary") } });
+  opts.scales[v].ticks.callback = x => "£" + Number(x).toFixed(2);
+  opts.scales[v].ticks.stepSize = 0.02;
+  opts.plugins.avgLine = { value: ukAvg, color: css("--text-primary"), textColor: css("--text-primary") };
   opts.plugins.tooltip = { callbacks: {
     label: c => { const g = groups[c.dataIndex];
-      return [`Average ${p1(g.avg)}`, `Min ${p1(g.min)} · Max ${p1(g.max)}`, `${g.n} station${g.n > 1 ? "s" : ""}`]; } } };
+      return [`Average ${gbp(g.avg)} per litre`, `Lowest ${gbp(g.min)} · Highest ${gbp(g.max)}`,
+              `${g.stations} station${g.stations > 1 ? "s" : ""}, ${g.n} prices`]; } } };
   new Chart(document.getElementById(id), {
     type: "bar",
-    data: { labels: groups.map(g => g.key), datasets: [{ data: groups.map(g => +g.avg.toFixed(1)),
+    data: { labels: groups.map(g => g.key), datasets: [{ data: groups.map(g => +g.avg.toFixed(4)),
       backgroundColor: css("--series-1"), borderRadius: 4, borderSkipped: "start",
       maxBarThickness: horizontal ? 18 : 56 }] },
-    options: opts
+    options: opts,
+    plugins: [avgLinePlugin]
   });
 }
 
-function tiles(latest, all, runs) {
+function tiles(latest, all, runs, lastRun) {
   const s = stats(latest);
   const cheap = latest.reduce((a, b) => (b.price < a.price ? b : a));
   const dear = latest.reduce((a, b) => (b.price > a.price ? b : a));
   const T = [
-    ["Average price", p1(s.avg), `${s.n} stations, latest run`],
-    ["Cheapest", p1(s.min), `${cheap.brand}, ${cheap.postcode} (${cheap.country})`],
-    ["Most expensive", p1(s.max), `${dear.brand}, ${dear.postcode} (${dear.country})`],
-    ["Spread", p1(s.spread), "most expensive minus cheapest"],
+    ["Average price", gbp(s.avg), `per litre, ${s.stations} stations, latest collection`],
+    ["Cheapest", gbp(s.min), `${cheap.brand}, ${cheap.postcode} (${cheap.country})`],
+    ["Most expensive", gbp(s.max), `${dear.brand}, ${dear.postcode} (${dear.country})`],
+    ["Spread", gbp(s.spread), "most expensive minus cheapest, per litre"],
     ["Saving on a 50 L tank", "£" + s.save.toFixed(2), "cheapest vs most expensive station"],
-    ["Data collected", runs.toLocaleString("en-GB") + (runs === 1 ? " run" : " runs"), `${all.length.toLocaleString("en-GB")} prices in total`],
+    ["Collections", runs.toLocaleString("en-GB"), `${all.length.toLocaleString("en-GB")} prices in total`],
   ];
   document.getElementById("tiles").innerHTML = T.map(([l, v, d]) =>
     `<div class="tile"><div class="label">${l}</div><div class="value">${v}</div><div class="detail">${d}</div></div>`).join("");
 }
 
-function trendChart(all) {
-  const runs = [...new Set(all.map(r => r.run))].sort();
+function trendChart(all, runs) {
   const colours = ["--series-1", "--series-2", "--series-3", "--series-4"].map(css);
+  const per = (run, f) => { const v = all.filter(r => r.run === run && f(r)).map(r => r.price);
+    return v.length ? +avg(v).toFixed(4) : null; };
+  const dot = runs.length < 3 ? 5 : 0;
   const datasets = NATIONS.map((n, i) => ({
-    label: n,
-    data: runs.map(run => { const v = all.filter(r => r.run === run && r.country === n).map(r => r.price);
-      return v.length ? +avg(v).toFixed(2) : null; }),
+    label: n, data: runs.map(run => per(run, r => r.country === n)),
     borderColor: colours[i], backgroundColor: colours[i], borderWidth: 2,
-    pointRadius: runs.length < 3 ? 5 : 0, pointHoverRadius: 5, tension: 0.2, spanGaps: true
+    pointRadius: dot, pointHoverRadius: 5, tension: 0.2, spanGaps: true
   }));
+  datasets.push({ label: "UK average (all 30 stations)", data: runs.map(run => per(run, () => true)),
+    borderColor: css("--text-primary"), backgroundColor: css("--text-primary"), borderWidth: 2,
+    borderDash: [6, 4], pointRadius: dot, pointHoverRadius: 5, tension: 0.2, spanGaps: true });
   const opts = baseOptions({ interaction: { mode: "index", intersect: false } });
   opts.plugins.legend = { display: true, position: "top", align: "start",
-    labels: { color: css("--text-primary"), boxWidth: 12, boxHeight: 2, usePointStyle: false } };
-  opts.plugins.tooltip = { callbacks: { label: c => `${c.dataset.label}: ${c.parsed.y == null ? "–" : p1(c.parsed.y)}` } };
-  opts.scales.y.title = { display: true, text: "pence per litre", color: css("--text-secondary") };
+    labels: { color: css("--text-primary"), boxWidth: 14, boxHeight: 2 } };
+  opts.plugins.tooltip = { callbacks: { label: c => `${c.dataset.label}: ${c.parsed.y == null ? "–" : gbp(c.parsed.y)}` } };
+  opts.scales.y.title = { display: true, text: "£ per litre", color: css("--text-secondary") };
+  opts.scales.y.ticks.callback = x => "£" + Number(x).toFixed(3);
+  opts.scales.x.title = { display: true, text: "collection time (UK)", color: css("--text-secondary") };
   new Chart(document.getElementById("cTrend"), {
-    type: "line",
-    data: { labels: runs.map(r => r.replace(" UTC", "").slice(5, 16)), datasets },
-    options: opts
+    type: "line", data: { labels: runs.map(ukShort), datasets }, options: opts
   });
+}
+
+// ---- map: nations shaded (blue ramp) + station dots (orange ramp), both = average of all collections ----
+const BLUE = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
+const ORANGE = ["#fde3d3", "#fbc09c", "#f89a66", "#f47230", "#d95a1a", "#b04612", "#7f330d"];
+function rampColour(ramp, v, lo, hi) {
+  const t = hi > lo ? (v - lo) / (hi - lo) : 0.5;
+  return ramp[Math.max(0, Math.min(ramp.length - 1, Math.round(t * (ramp.length - 1))))];
+}
+async function drawMap(all, stationsCfg) {
+  const geo = await fetch(REPO_RAW + "docs/uk_nations.geojson?t=" + Date.now()).then(r => r.json());
+  const nations = Object.fromEntries(groupBy(all, "country").map(g => [g.key, g]));
+  const st = groupBy(all, "station_no");
+  const nLo = Math.min(...Object.values(nations).map(g => g.avg)), nHi = Math.max(...Object.values(nations).map(g => g.avg));
+  const sLo = Math.min(...st.map(g => g.avg)), sHi = Math.max(...st.map(g => g.avg));
+
+  const map = L.map("map", { scrollWheelZoom: false, zoomSnap: 0.25 });
+  L.tileLayer("https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}{r}.png", {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    subdomains: "abcd", maxZoom: 12 }).addTo(map);
+  const layer = L.geoJSON(geo, {
+    style: f => { const g = nations[f.properties.nation];
+      return { fillColor: g ? rampColour(BLUE, g.avg, nLo, nHi) : "#efefef", fillOpacity: 0.75,
+               color: "#ffffff", weight: 2 }; },
+    onEachFeature: (f, l) => { const g = nations[f.properties.nation]; if (!g) return;
+      l.bindTooltip(`<b>${f.properties.nation}</b><br>Average ${gbp(g.avg)} per litre<br>` +
+        `Lowest ${gbp(g.min)} · Highest ${gbp(g.max)}<br>${g.stations} stations`, { sticky: true }); }
+  }).addTo(map);
+  map.fitBounds(layer.getBounds(), { padding: [6, 6] });
+
+  const where = Object.fromEntries(stationsCfg.map(c => [c.station_no, c]));
+  const info = Object.fromEntries(all.map(r => [r.station_no, r]));
+  st.forEach(g => {
+    const c = where[g.key], r = info[g.key]; if (!c) return;
+    L.circleMarker([c.latitude, c.longitude], { radius: 7, fillColor: rampColour(ORANGE, g.avg, sLo, sHi),
+      fillOpacity: 1, color: "#ffffff", weight: 2 })
+      .bindTooltip(`<b>${r.brand}</b> · ${r.postcode}<br>${r.location}<br>` +
+        `Average ${gbp(g.avg)} per litre (${g.n} collections)`, { direction: "top" })
+      .addTo(map);
+  });
+  const grad = ramp => `linear-gradient(to right, ${ramp.join(",")})`;
+  document.getElementById("rampN").style.background = grad(BLUE);
+  document.getElementById("rampS").style.background = grad(ORANGE);
+  document.getElementById("endsN").innerHTML = `<span>${gbp(nLo)}</span><span>${gbp(nHi)}</span>`;
+  document.getElementById("endsS").innerHTML = `<span>${gbp(sLo)}</span><span>${gbp(sHi)}</span>`;
 }
 
 function table(latest) {
   const cols = [["station_no", "No.", true], ["brand", "Brand"], ["brand_type", "Brand type"],
-    ["country", "Nation"], ["postcode", "Postcode"], ["location", "Address"], ["price", "Price (p/L)", true]];
+    ["country", "Nation"], ["postcode", "Postcode"], ["location", "Address"], ["price", "£ per litre", true]];
   let sortKey = "price", asc = true;
   const el = document.getElementById("tbl");
   function draw() {
@@ -213,7 +321,7 @@ function table(latest) {
     el.innerHTML = "<thead><tr>" + cols.map(([k, l, n]) =>
       `<th data-k="${k}" class="${n ? "num" : ""}">${l}${k === sortKey ? (asc ? " ▲" : " ▼") : ""}</th>`).join("") +
       "</tr></thead><tbody>" + rows.map(r => "<tr>" + cols.map(([k, , n]) =>
-      `<td class="${n ? "num" : ""}">${k === "price" ? r.price.toFixed(1) : (r[k] ?? "")}</td>`).join("") + "</tr>").join("") + "</tbody>";
+      `<td class="${n ? "num" : ""}">${k === "price" ? gbp(r.price) : (r[k] ?? "")}</td>`).join("") + "</tr>").join("") + "</tbody>";
     el.querySelectorAll("th").forEach(th => th.onclick = () => {
       const k = th.dataset.k; asc = k === sortKey ? !asc : true; sortKey = k; draw(); });
   }
@@ -222,27 +330,47 @@ function table(latest) {
 
 (async function main() {
   try {
-    const [raw, types] = await Promise.all([load(PRICES_URL), load(TYPES_URL)]);
+    const [raw, types, stationsCfg] = await Promise.all([load(PRICES_URL), load(TYPES_URL), load(REPO_RAW + "config/stations.csv")]);
     const typeOf = Object.fromEntries(types.map(t => [t.brand, t.brand_type]));
     const all = raw.filter(r => typeof r.price_per_litre_pence === "number").map(r => ({
       run: r.collection_datetime_utc, station_no: r.station_no, brand: r.brand,
       brand_type: typeOf[r.brand] || "Unclassified", country: r.country, postcode: r.postcode,
-      location: r.location, price: r.price_per_litre_pence }));
+      location: r.location, price: r.price_per_litre_pence / 100 }));          // pence -> pounds
     if (!all.length) throw new Error("no prices in the file yet");
     const runs = [...new Set(all.map(r => r.run))].sort();
-    const lastRun = runs[runs.length - 1];
+    const first = runs[0], lastRun = runs[runs.length - 1];
     const latest = all.filter(r => r.run === lastRun);
+    const nRuns = runs.length, perRun = (all.length / nRuns).toFixed(1);
+    const period = nRuns === 1
+      ? `1 collection on ${ukTime(first)} (UK time)`
+      : `${nRuns} collections from ${ukTime(first)} to ${ukTime(lastRun)} (UK time)`;
 
     document.getElementById("subtitle").textContent =
-      `Latest collection: ${lastRun}, first collection: ${runs[0]}. England, Scotland, Wales and Northern Ireland.`;
+      `${period}. On average ${perRun} station prices per collection, every 3 hours. England, Scotland, Wales and Northern Ireland.`;
     document.getElementById("status").hidden = true;
     document.getElementById("content").hidden = false;
-    tiles(latest, all, runs.length);
-    barChart("cNation", groupBy(latest, "country"), false);
-    barChart("cType", groupBy(latest, "brand_type"), false);
-    barChart("cBrand", groupBy(latest, "brand"), true);
-    trendChart(all);
+
+    document.querySelectorAll(".period").forEach(el => el.textContent =
+      `Average price per litre, ${period}, ${all.length.toLocaleString("en-GB")} prices. ` +
+      `The axis does not start at £0, so differences are visible. Hover a bar for details.`);
+    document.getElementById("trendNote").textContent =
+      `Average price per litre at each collection, by nation, plus the UK average (dashed). ${period}.`;
+    document.getElementById("tableNote").textContent =
+      `Prices from the latest collection: ${ukTime(lastRun)} (UK time). Click a column heading to sort.`;
+
+    tiles(latest, all, nRuns, lastRun);
+    const ukAvg = avg(all.map(r => r.price));
+    document.querySelectorAll(".ukavg").forEach(el => el.textContent =
+      `UK average of all 30 stations: ${gbp(ukAvg)} per litre`);
+    barChart("cNation", groupBy(all, "country"), false, ukAvg);
+    barChart("cType", groupBy(all, "brand_type"), false, ukAvg);
+    barChart("cBrand", groupBy(all, "brand"), true, ukAvg);
+    trendChart(all, runs);
     table(latest);
+    document.getElementById("mapNote").textContent =
+      `Average price per litre, ${period}. Shading = nation average; dots = each station's average. Darker = more expensive. Hover for details.`;
+    try { await drawMap(all, stationsCfg); }
+    catch (e) { document.getElementById("map").textContent = "Map could not load: " + e.message; }
   } catch (e) {
     document.getElementById("status").textContent = "Could not load the data: " + e.message;
   }
