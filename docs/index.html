@@ -52,6 +52,7 @@
   .chart { position: relative; height: 260px; }
   .chart.tall { height: 380px; }
   table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  td:nth-child(7) { min-width: 220px; }
   th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
   th { color: var(--text-secondary); font-weight: 600; cursor: pointer; user-select: none; white-space: nowrap; }
   td.num, th.num { text-align: right; }
@@ -310,8 +311,8 @@ async function drawMap(all, stationsCfg) {
 }
 
 function table(latest) {
-  const cols = [["station_no", "No.", true], ["brand", "Brand"], ["brand_type", "Brand type"],
-    ["country", "Nation"], ["postcode", "Postcode"], ["location", "Address"], ["price", "£ per litre", true]];
+  const cols = [["station_no", "No.", true], ["brand", "Brand"], ["price", "£ per litre", true],
+    ["country", "Nation"], ["postcode", "Postcode"], ["brand_type", "Brand type"], ["location", "Address"]];
   let sortKey = "price", asc = true;
   const el = document.getElementById("tbl");
   function draw() {
@@ -340,7 +341,7 @@ function table(latest) {
     const runs = [...new Set(all.map(r => r.run))].sort();
     const first = runs[0], lastRun = runs[runs.length - 1];
     const latest = all.filter(r => r.run === lastRun);
-    const nRuns = runs.length, perRun = (all.length / nRuns).toFixed(1);
+    const nRuns = runs.length, perRun = +(all.length / nRuns).toFixed(1);
     const period = nRuns === 1
       ? `1 collection on ${ukTime(first)} (UK time)`
       : `${nRuns} collections from ${ukTime(first)} to ${ukTime(lastRun)} (UK time)`;
