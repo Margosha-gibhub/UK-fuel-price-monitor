@@ -11,7 +11,9 @@ A small program (we call it **the robot**) runs on GitHub's computers **every 3 
 1. visits a public UK fuel-price website (petrolprices.co.uk),
 2. reads the current price of **E10 petrol** (normal unleaded) at **30 fixed petrol stations** in England, Scotland, Wales and Northern Ireland,
 3. adds those 30 prices, with the date and time, to a spreadsheet file in this repository,
-4. tries to double-check them against the official UK government data.
+4. updates summary tables (cheapest, most expensive, averages by nation and brand, price over time).
+
+A **dashboard** page shows it all as charts. It reads the data file directly from this repository every time it opens, so it is always up to date.
 
 Over days and weeks, the spreadsheet grows into a price history that we can compare: cheapest and most expensive stations, differences between nations and brands, and how much a driver saves by choosing the cheapest station.
 
@@ -20,11 +22,11 @@ Over days and weeks, the spreadsheet grows into a price history that we can comp
 | Source | What it is | How we use it |
 |---|---|---|
 | **petrolprices.co.uk** | A public website that shows fuel prices on a map | **Main source.** The robot reads the prices from it every 3 hours. |
-| **UK Government Fuel Finder** | The official government service. By law, every UK petrol station must report a price change within 30 minutes. | **Check.** All UK fuel-price websites take their prices from Fuel Finder. We use the official file to verify the website's prices. |
+| **UK Government Fuel Finder** | The official government service. By law, every UK petrol station must report a price change within 30 minutes. | **Background.** All UK fuel-price websites, including petrolprices.co.uk, take their prices from Fuel Finder, so one website is enough. |
 
 **What happens behind the website:** when you open the petrolprices.co.uk map, the page quietly asks the website's server for a data file listing every station near the postcode, with prices. The robot asks for that same data file directly. That is faster and more reliable than reading the visible page.
 
-**Known limitation:** the official government file can be downloaded by a person from a link sent by email, but it refuses requests from GitHub's computers (error 403, "forbidden"). The robot tries anyway on every run and writes down the result, so the problem is documented.
+**Why there is no automatic check against the official file:** the government's Fuel Finder file can be downloaded by a person from a link sent by email, but it refused our robot (error 403, "forbidden", tested 17 Dec 2026). We therefore rely on petrolprices.co.uk alone.
 
 ## What is where in this repository
 
@@ -33,18 +35,18 @@ UK-fuel-price-monitor/
 ├── README.md                     ← this page
 ├── requirements.txt              ← the Python add-ons the robot needs (requests, pandas)
 ├── config/
-│   └── stations.csv              ← the list of the 30 stations the robot follows
+│   ├── stations.csv              ← the list of the 30 stations the robot follows
+│   └── brand_types.csv           ← which brand is an oil major, forecourt chain, supermarket or independent
 ├── src/
 │   ├── collect.py                ← the robot: collects website prices
-│   └── official_check.py         ← compares them with the official government data
+│   └── analyze.py                ← checks the data and makes the summary tables
 ├── data/
 │   ├── raw/
 │   │   ├── e10_prices.csv        ← THE MAIN DATA: 30 new rows every 3 hours
 │   │   └── collection_log.csv    ← one line per run: how many stations were found
-│   └── official/
-│       ├── download_log.csv      ← one line per run: did the official download work?
-│       ├── official_e10.csv      ← official prices for our 30 stations (when the download works)
-│       └── price_check.csv       ← website price vs official price (when the download works)
+│   └── analysis/                 ← summary tables, rebuilt after every run (see below)
+├── docs/
+│   └── index.html                ← the dashboard (charts and table)
 ├── notebooks/
 │   └── BP_E10_UK_prices_group_project.ipynb  ← Anastasiia Kochkina's source testing and first collection (Google Colab)
 └── .github/workflows/
@@ -64,9 +66,16 @@ UK-fuel-price-monitor/
 
 It waits 3 seconds between requests so it doesn't overload the website. If one search fails, it keeps going with the others and writes the error into the log.
 
-**`src/official_check.py`: the checker.** Tries to download the official government file, keeps only our 30 stations, and puts the website price next to the official price, marked "same", "different" or "missing". If the download is refused, it notes this in `data/official/download_log.csv` and stops without breaking anything.
+**`config/brand_types.csv`: brand groups.** Puts each brand into one group: *Oil major* (Shell, BP, Esso, Texaco), *Forecourt chain* (JET, Maxol, Applegreen, Circle K), *Supermarket* (Tesco, Sainsbury's, Asda) or *Independent* (single stations). Edit this file to change a group; everything else follows automatically.
 
-**`.github/workflows/collect.yml`: the alarm clock.** Tells GitHub to start a fresh computer every 3 hours, install Python, run the robot and the checker, and save the new data back into this repository. You can see every run under the **Actions** tab. To run it immediately, open Actions → "Collect E10 prices" → **Run workflow**.
+**`src/analyze.py`: the analyst.** Runs straight after the robot. It does not change or delete any price. It:
+1. checks the data and writes the results to `data/analysis/validation_report.csv`: number of rows and runs, missing prices, duplicates, prices outside a normal range (100–250p), brands without a group;
+2. writes summary tables for the **latest run**, each with lowest, highest and average price, **spread** (highest minus lowest) and the **saving on a 50-litre tank** (spread × 50 litres): `summary_overall.csv`, `summary_by_nation.csv`, `summary_by_brand.csv`, `summary_by_brand_type.csv`;
+3. writes `latest_by_station.csv` (all 30 stations, cheapest first) and `trend_by_run.csv` (average price per run for each nation and the UK, to show change over time).
+
+**`docs/index.html`: the dashboard.** A web page with key numbers (average, cheapest, most expensive, spread, 50-litre saving), bar charts by nation, brand type and brand, a line chart of prices over time and a sortable table of all 30 stations. It contains no data itself: when it opens, it reads `data/raw/e10_prices.csv` and `config/brand_types.csv` from this repository and calculates everything. So it always shows the latest prices.
+
+**`.github/workflows/collect.yml`: the alarm clock.** Tells GitHub to start a fresh computer every 3 hours, install Python, run the robot and the analyst, and save the new data back into this repository. You can see every run under the **Actions** tab. To run it immediately, open Actions → "Collect E10 prices" → **Run workflow**.
 
 **`notebooks/BP_E10_UK_prices_group_project.ipynb`: how it started.** Anastasiia Kochkina's Google Colab notebook. Part 1 tests five UK fuel websites to see which can be read automatically. Part 2 collects the first 30 station prices. See the next section.
 
@@ -111,7 +120,7 @@ You don't need to. GitHub runs it automatically. To try it yourself:
 ```bash
 pip install -r requirements.txt
 python src/collect.py
-python src/official_check.py
+python src/analyze.py
 ```
 
 ## Good practice we follow
