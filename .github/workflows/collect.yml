@@ -23,9 +23,8 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Collect website prices (petrolprices.co.uk)
         run: python src/collect.py
-      - name: Check against official Fuel Finder CSV
-        run: python src/official_check.py
-        continue-on-error: true
+      - name: Analyse prices (summary tables for the report)
+        run: python src/analyze.py
       - name: Save data to the repository
         run: |
           git config user.name "github-actions[bot]"
