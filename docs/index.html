@@ -280,9 +280,7 @@ async function drawMap(all, stationsCfg) {
   const sLo = Math.min(...st.map(g => g.avg)), sHi = Math.max(...st.map(g => g.avg));
 
   const map = L.map("map", { scrollWheelZoom: false, zoomSnap: 0.25 });
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}{r}.png", {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-    subdomains: "abcd", maxZoom: 12 }).addTo(map);
+  map.attributionControl.addAttribution('Boundaries: <a href="https://www.naturalearthdata.com/">Natural Earth</a>');
   const layer = L.geoJSON(geo, {
     style: f => { const g = nations[f.properties.nation];
       return { fillColor: g ? rampColour(BLUE, g.avg, nLo, nHi) : "#efefef", fillOpacity: 0.75,
