@@ -1,7 +1,7 @@
 check,value
-total_rows,210
-collection_runs,7
-rows_with_price,210
+total_rows,240
+collection_runs,8
+rows_with_price,240
 rows_without_price,0
 duplicate_rows_same_run_same_station,0
 prices_outside_100_250p,0
